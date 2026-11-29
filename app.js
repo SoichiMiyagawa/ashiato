@@ -15,9 +15,15 @@ const INTERP_STEP = 8;          // 補間の間隔 (m)
 const GIST_FILE = 'ashiato.json';
 const AUTOSYNC_INTERVAL = 10 * 60e3;
 
+// iPhone/Android アプリとして動いているときは、バックグラウンドでも記録できるプラグインを使う
+const Cap = window.capacitorExports;
+const isNative = !!(Cap && Cap.Capacitor.isNativePlatform());
+const BgGeo = isNative ? Cap.registerPlugin('BackgroundGeolocation') : null;
+
 const LS = {
   cells: 'ashiato.cells',
   settings: 'ashiato.settings',
+  pending: 'ashiato.pending',
   lastFix: 'ashiato.lastFix',
   view: 'ashiato.view',
 };
@@ -52,12 +58,16 @@ const saveSettings = () => lsSet(LS.settings, settings);
 
 const cells = new Set();
 const buckets = new Map(); // 1度区画ごとの [lat, lon, lat, lon, ...]
+// まだ本保存していない新しいセル。アプリがバックグラウンドで終了されても失わないよう、すぐ追記保存する
+let pending = [];
+let loading = false;
 
 const bucketKey = (latDeg, lonDeg) => (latDeg + 90) * 400 + (lonDeg + 180);
 
 function addKey(key) {
   if (cells.has(key)) return false;
   cells.add(key);
+  if (!loading) pending.push(key);
   const i = Math.round(key / LON_SPAN);
   const j = key - i * LON_SPAN;
   const lat = i * Q, lon = j * Q;
@@ -76,6 +86,7 @@ function addLatLon(lat, lon) {
 function clearCells() {
   cells.clear();
   buckets.clear();
+  pending = [];
 }
 
 // ソートした差分を36進数で並べた文字列（コンパクトに保存・同期するため）
@@ -112,14 +123,19 @@ function mergeSerialized(text) {
 
 let saveTimer = null;
 function scheduleSave() {
+  if (pending.length > 5000) return saveNow();
+  try { localStorage.setItem(LS.pending, pending.join(',')); } catch (e) { console.error(e); }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 2000);
 }
 function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  try { localStorage.setItem(LS.cells, encodeCells()); }
-  catch (e) { console.error(e); toast('端末への保存に失敗しました（容量不足の可能性）'); }
+  try {
+    localStorage.setItem(LS.cells, encodeCells());
+    localStorage.removeItem(LS.pending);
+    pending = [];
+  } catch (e) { console.error(e); toast('端末への保存に失敗しました（容量不足の可能性）'); }
 }
 
 /* ---------- geo math ---------- */
@@ -343,7 +359,7 @@ function onPosError(err) {
 }
 
 async function acquireWakeLock() {
-  if (!settings.wakeLock || !tracking || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  if (isNative || !settings.wakeLock || !tracking || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
   try {
     wakeLock = await navigator.wakeLock.request('screen');
     wakeLock.addEventListener('release', () => { wakeLock = null; });
@@ -356,6 +372,26 @@ function releaseWakeLock() {
 
 function startWatch() {
   if (watchId != null) return;
+  if (isNative) {
+    watchId = BgGeo.addWatcher({
+      backgroundMessage: '足あとを記録しています',
+      backgroundTitle: 'Ashiato',
+      requestPermissions: true,
+      stale: false,
+      distanceFilter: 5,
+    }, (loc, err) => {
+      if (err) {
+        console.error(err);
+        if (err.code === 'NOT_AUTHORIZED') {
+          stopTracking();
+          if (confirm('位置情報の利用が許可されていません。設定を開きますか？')) BgGeo.openSettings();
+        }
+        return;
+      }
+      onPosition({ coords: loc, timestamp: loc.time });
+    });
+    return;
+  }
   if (!('geolocation' in navigator)) { toast('この端末では位置情報が使えません'); return; }
   watchId = navigator.geolocation.watchPosition(onPosition, onPosError, {
     enableHighAccuracy: true,
@@ -364,7 +400,10 @@ function startWatch() {
   });
 }
 function stopWatch() {
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  if (watchId != null && isNative) {
+    // addWatcher は ID の Promise を返す
+    Promise.resolve(watchId).then(id => BgGeo.removeWatcher({ id })).catch(e => console.error(e));
+  } else if (watchId != null) navigator.geolocation.clearWatch(watchId);
   watchId = null;
 }
 
@@ -617,8 +656,14 @@ function bindSettings() {
 
 (function boot() {
   try {
+    loading = true;
     for (const k of decodeCells(localStorage.getItem(LS.cells) || '')) addKey(k);
+    loading = false;
+    const extra = (localStorage.getItem(LS.pending) || '').split(',').filter(Boolean);
+    for (const k of extra) addKey(Number(k));
+    if (extra.length) saveNow();
   } catch (e) {
+    loading = false;
     console.error(e);
     toast('保存データの読み込みに失敗しました');
   }
@@ -628,7 +673,11 @@ function bindSettings() {
   if (lsGet('ashiato.tracking', false)) startTracking();
   if (settings.autoSync) syncSafe(true);
 
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  if (isNative) {
+    // アプリ版は画面を消しても記録できるので、ブラウザ向けの説明と設定は隠す
+    $('opt-wakelock').closest('label').hidden = true;
+    $('note-foreground').textContent = 'アプリを閉じても（ホーム画面に戻っても）記録は続きます。アプリ切り替え画面で上にスワイプして終了すると記録が止まります。';
+  } else if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
   }
 })();

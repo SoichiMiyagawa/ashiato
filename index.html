@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -52,7 +52,7 @@
       <h3>記録</h3>
       <label class="row">記録中は画面をつけたままにする <input id="opt-wakelock" type="checkbox"></label>
       <label class="row">精度がこれより悪い位置は無視 <span><input id="opt-accuracy" type="number" min="10" max="1000" step="10"> m</span></label>
-      <p class="note">ブラウザの制約で、記録はアプリが画面に表示されている間だけ行われます。</p>
+      <p id="note-foreground" class="note">ブラウザの制約で、記録はアプリが画面に表示されている間だけ行われます。</p>
     </section>
 
     <section>
@@ -85,7 +85,8 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/capacitor.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

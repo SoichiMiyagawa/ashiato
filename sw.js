@@ -1,5 +1,5 @@
 // アプリ本体だけキャッシュしてオフラインでも起動できるようにする（地図タイルと API は素通し）
-const CACHE = 'ashiato-v2';
+const CACHE = 'ashiato-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -8,8 +8,9 @@ const ASSETS = [
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
-  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+  './vendor/leaflet/leaflet.css',
+  './vendor/leaflet/leaflet.js',
+  './vendor/capacitor.js',
 ];
 
 self.addEventListener('install', e => {
@@ -28,8 +29,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  const isApp = url.origin === location.origin || url.href.startsWith('https://unpkg.com/leaflet@1.9.4/');
-  if (!isApp) return;
+  if (url.origin !== location.origin) return;
   // ネットワーク優先（更新をすぐ反映）、オフライン時はキャッシュ
   e.respondWith(
     fetch(req)
